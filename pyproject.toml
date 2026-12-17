@@ -1,0 +1,40 @@
+[project]
+name = "bpf-decompile"
+version = "0.1.0"
+description = "Decompile classic BPF bytecode back into tcpdump/pcap filter expressions"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "pcapy-ng>=2.1.0",
+]
+
+[project.scripts]
+bpf-decompile = "bpf_decompile.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.9.26,<0.10.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.7",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "src"]
+addopts = "--doctest-modules"
+markers = [
+    "stress: long and randomly generated filters (about two minutes)",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# Filters and their expected output are kept on one line each.
+"tests/*corpus.py" = ["E501"]
