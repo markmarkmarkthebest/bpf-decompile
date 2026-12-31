@@ -1,0 +1,113 @@
+name: Release
+
+# Run by hand from the Actions tab (or `gh workflow run release.yml -f bump=patch`).
+# It bumps the version, writes the CHANGELOG.md section, commits and tags that
+# on main, then publishes the tagged build to PyPI and as a GitHub release.
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump ("none" releases the version already in pyproject.toml)
+        type: choice
+        options: [patch, minor, major, none]
+        default: patch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Bump, changelog, tag
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v7
+
+      - name: Set version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          if [ "$BUMP" != none ]; then
+            uv version --bump "$BUMP" --no-sync
+          fi
+          version=$(uv version --short)
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "::error::Tag v$version already exists; pick a bump other than 'none'."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Update CHANGELOG.md
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          prev=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+          git log --no-merges --reverse --format='- %s (%h)' ${prev:+"$prev..HEAD"} > "$RUNNER_TEMP/notes.md"
+          [ -s "$RUNNER_TEMP/notes.md" ] || echo "- No changes." > "$RUNNER_TEMP/notes.md"
+          {
+            awk '/^## /{exit} {print}' CHANGELOG.md
+            printf '## %s - %s\n\n' "$VERSION" "$(date -u +%F)"
+            cat "$RUNNER_TEMP/notes.md"
+            echo
+            awk '/^## /{found=1} found' CHANGELOG.md
+          } > "$RUNNER_TEMP/CHANGELOG.md"
+          mv "$RUNNER_TEMP/CHANGELOG.md" CHANGELOG.md
+
+      - name: Lint and test
+        run: |
+          uv sync --locked
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run pytest
+
+      - name: Commit, tag and push
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pyproject.toml uv.lock CHANGELOG.md
+          git commit -m "Release v$VERSION"
+          git tag -a "v$VERSION" -m "v$VERSION"
+          git push --atomic origin HEAD:main "v$VERSION"
+
+  publish:
+    name: Publish to PyPI and GitHub
+    needs: prepare
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/bpf-decompile/
+    permissions:
+      contents: write # create the GitHub release
+      id-token: write # PyPI trusted publishing
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: v${{ needs.prepare.outputs.version }}
+      - uses: astral-sh/setup-uv@v7
+      - run: uv build
+      # --check-url skips files already uploaded, so a failed run can be re-run.
+      - run: uv publish --check-url https://pypi.org/simple/
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk -v v="$VERSION" '/^## /{found = ($2 == v); next} found' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          gh release view "v$VERSION" >/dev/null 2>&1 ||
+            gh release create "v$VERSION" dist/* --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"

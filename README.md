@@ -171,6 +171,23 @@ built in. Other types are described with a `LinkType` and passed as
 Every case is compiled by libpcap, decompiled, compiled again and compared
 with the original on generated packets.
 
+## Releasing
+
+CI (`.github/workflows/ci.yml`) runs ruff and the full test suite on Python
+3.10 to 3.14 for every push to `main` and every pull request.
+
+Releases are cut by hand with the `Release` workflow:
+
+```console
+$ gh workflow run release.yml -f bump=patch    # or minor, major, none
+```
+
+It bumps the version in `pyproject.toml`, adds a section to
+[`CHANGELOG.md`](CHANGELOG.md) listing the commits since the previous tag,
+commits and tags that as `vX.Y.Z` on `main`, then publishes the build to PyPI
+(trusted publishing, environment `pypi`) and as a GitHub release.
+`bump=none` releases the version already in `pyproject.toml`.
+
 ## How it works
 
 Symbolic execution turns the program into a decision DAG; the raw form is
